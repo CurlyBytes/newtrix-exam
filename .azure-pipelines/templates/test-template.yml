@@ -1,0 +1,25 @@
+# Template for running .NET tests
+# Can be reused across multiple pipelines
+
+parameters:
+  - name: projectPath
+    type: string
+    default: '**/tests/**/*.csproj'
+  - name: buildConfiguration
+    type: string
+    default: 'Release'
+
+steps:
+  - task: DotNetCoreCLI@2
+    displayName: 'Run Tests'
+    inputs:
+      command: 'test'
+      projects: ${{ parameters.projectPath }}
+      arguments: '--configuration ${{ parameters.buildConfiguration }} --collect:"XPlat Code Coverage" --logger trx'
+      publishTestResults: true
+
+  - task: PublishCodeCoverageResults@2
+    displayName: 'Publish Code Coverage'
+    inputs:
+      summaryFileLocation: '$(Agent.TempDirectory)/**/*.cobertura.xml'
+      codecoverageTool: 'Cobertura'

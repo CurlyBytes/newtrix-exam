@@ -1,0 +1,46 @@
+services:
+  # SQL Server Database (used by all scenarios)
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: netwrix-devops-test-mssql
+    environment:
+      - ACCEPT_EULA=Y
+      - SA_PASSWORD=YourStrong@Passw0rd
+      - MSSQL_PID=Developer
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    networks:
+      - netwrix-devops-test-network
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "YourStrong@Passw0rd" -Q "SELECT 1" -C || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Production-like API Service
+  api:
+    build:
+      context: .
+      dockerfile: src/Netwrix.DevOps.Test.Api/Dockerfile
+    container_name: netwrix-devops-test-api
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:8080
+    ports:
+      - "5001:8080"
+    depends_on:
+      mssql:
+        condition: service_healthy
+    networks:
+      - netwrix-devops-test-network
+    restart: unless-stopped
+
+volumes:
+  mssql-data:
+
+networks:
+  netwrix-devops-test-network:
+    driver: bridge

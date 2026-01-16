@@ -1,0 +1,60 @@
+# Azure Pipelines Template: Application Deployment
+# Reusable template for deploying .NET application to App Service
+# Usage:
+#   - template: templates/app-deploy.yml
+#     parameters:
+#       environment: 'dev'
+#       appServiceName: 'netwrix-devops-test-api-dev'
+
+parameters:
+  - name: environment
+    type: string
+    values:
+      - dev
+      - stg
+      - prod
+  - name: appServiceName
+    type: string
+  - name: includeSmokTest
+    type: boolean
+    default: false
+
+steps:
+  - task: DownloadPipelineArtifact@2
+    displayName: 'Download Application (${{ parameters.environment }})'
+    inputs:
+      source: 'specific'
+      project: '$(System.TeamProject)'
+      pipeline: $(BuildPipeline.PipelineID)
+      runVersion: 'latest'
+      artifact: 'drop'
+      path: '$(Pipeline.Workspace)'
+
+  - task: AzureRmWebAppDeployment@4
+    displayName: 'Deploy to App Service (${{ parameters.environment }})'
+    inputs:
+      azureSubscription: $(azureSubscription)
+      appType: 'webAppLinux'
+      WebAppName: '${{ parameters.appServiceName }}'
+      package: '$(Pipeline.Workspace)/drop/app/**/*.zip'
+      RuntimeStack: 'DOTNETCORE|10.0'
+
+  - ${{ if parameters.includeSmokTest }}:
+    - task: AzureCLI@2
+      displayName: 'Smoke Test (${{ parameters.environment }})'
+      inputs:
+        azureSubscription: $(azureSubscription)
+        scriptType: 'bash'
+        scriptLocation: 'inlineScript'
+        inlineScript: |
+          ENDPOINT="https://${{ parameters.appServiceName }}.azurewebsites.net/products"
+          echo "Testing endpoint: $ENDPOINT"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" $ENDPOINT)
+          echo "Response status: $STATUS"
+          if [ $STATUS -eq 200 ]; then
+            echo "✓ Smoke test PASSED"
+            exit 0
+          else
+            echo "✗ Smoke test FAILED - Expected 200, got $STATUS"
+            exit 1
+          fi

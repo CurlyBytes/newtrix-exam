@@ -1,0 +1,65 @@
+# Azure DevOps Release Pipeline for Netwrix.DevOps.Test
+# Deploys infrastructure and application to all environments
+# Uses Azure YAML templates to eliminate redundancy
+
+trigger: none
+
+pr: none
+
+resources:
+  pipelines:
+  - pipeline: BuildPipeline
+    source: 'Build-Pipeline'
+    trigger:
+      branches:
+      - main
+
+variables:
+  azureSubscription: 'Azure-DevOps-Service-Connection'
+  appServiceName: 'netwrix-devops-test-api'
+  TF_VERSION: '1.5'
+  TF_ROOT: '$(Pipeline.Workspace)/BuildPipeline/drop/infrastructure/terraform'
+  # Backend state configuration (update with your Azure values)
+  TF_BACKEND_RG: ''
+  TF_BACKEND_STORAGE: ''
+  TF_BACKEND_CONTAINER: 'tfstate'
+  TF_BACKEND_KEY: 'netwrix-devops-test.tfstate'
+
+stages:
+  # Development Environment: Auto-deploy
+  - template: templates/environment-deploy.yml
+    parameters:
+      stageName: DeployDev
+      displayName: Deploy to Development
+      environment: dev
+      appServiceName: $(appServiceName)-dev
+      tfArtifactName: tfplan-dev
+      dependsOn: []
+      condition: succeeded()
+      includeSmokTest: false
+
+  # Staging Environment: Requires approval
+  - template: templates/environment-deploy.yml
+    parameters:
+      stageName: DeployStg
+      displayName: Deploy to Staging
+      environment: stg
+      appServiceName: $(appServiceName)-stg
+      tfArtifactName: tfplan-stg
+      dependsOn:
+        - DeployDev
+      condition: succeeded()
+      includeSmokTest: false
+
+  # Production Environment: Requires approval + smoke test
+  - template: templates/environment-deploy.yml
+    parameters:
+      stageName: DeployProd
+      displayName: Deploy to Production
+      environment: prod
+      appServiceName: $(appServiceName)-prod
+      tfArtifactName: tfplan-prod
+      dependsOn:
+        - DeployStg
+      condition: succeeded()
+      includeSmokTest: true

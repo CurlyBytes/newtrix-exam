@@ -1,0 +1,50 @@
+# Development tooling services for building, testing, and watching
+# Use: docker compose -f docker-compose.yml -f docker-compose.dev.yml <command>
+
+services:
+  # Build service - Docker SDK container for building
+  build:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    container_name: netwrix-build
+    working_dir: /src
+    volumes:
+      - .:/src
+    command: dotnet build Netwrix.DevOps.Test.sln -c Release
+    networks:
+      - netwrix-devops-test-network
+
+  # Test service - Docker SDK container for running tests
+  test:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    container_name: netwrix-test
+    working_dir: /src
+    volumes:
+      - .:/src
+    command: dotnet test Netwrix.DevOps.Test.sln -c Release --no-build
+    networks:
+      - netwrix-devops-test-network
+    depends_on:
+      mssql:
+        condition: service_started
+
+  # Watch service - Docker SDK with hot reload for development
+  watch:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    container_name: netwrix-watch
+    working_dir: /src/src/Netwrix.DevOps.Test.Api
+    volumes:
+      - .:/src
+    command: dotnet watch run
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+    ports:
+      - "5000:8080"
+    networks:
+      - netwrix-devops-test-network
+    depends_on:
+      mssql:
+        condition: service_started
+
+networks:
+  netwrix-devops-test-network:

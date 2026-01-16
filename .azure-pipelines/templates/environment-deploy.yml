@@ -1,0 +1,81 @@
+# Azure Pipelines Template: Environment Deployment (Infrastructure + Application)
+# Reusable template that orchestrates both terraform and app deployment
+# Usage:
+#   - template: templates/environment-deploy.yml
+#     parameters:
+#       stageName: 'DeployDev'
+#       displayName: 'Deploy to Development'
+#       environment: 'dev'
+#       appServiceName: 'netwrix-devops-test-api-dev'
+#       tfArtifactName: 'tfplan-dev'
+#       dependsOn: []
+#       condition: 'succeeded()'
+#       includeSmokTest: false
+
+parameters:
+  - name: stageName
+    type: string
+  - name: displayName
+    type: string
+  - name: environment
+    type: string
+    values:
+      - dev
+      - stg
+      - prod
+  - name: appServiceName
+    type: string
+  - name: tfArtifactName
+    type: string
+  - name: dependsOn
+    type: object
+    default: []
+  - name: condition
+    type: string
+    default: 'succeeded()'
+  - name: includeSmokTest
+    type: boolean
+    default: false
+
+stages:
+  - stage: ${{ parameters.stageName }}
+    displayName: ${{ parameters.displayName }}
+    ${{ if ne(length(parameters.dependsOn), 0) }}:
+      dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.condition }}
+    variables:
+      - group: 'Terraform-Infrastructure-${{ parameters.environment }}'
+    jobs:
+      # Infrastructure Deployment
+      - deployment: Deploy${{ parameters.environment }}Infra
+        displayName: 'Deploy Infrastructure'
+        pool:
+          vmImage: 'ubuntu-latest'
+        environment: ${{ parameters.environment }}
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: terraform-init-apply.yml
+                  parameters:
+                    environment: ${{ parameters.environment }}
+                    artifactName: ${{ parameters.tfArtifactName }}
+                    environmentVariableSuffix: ${{ parameters.environment }}
+
+      # Application Deployment
+      - deployment: Deploy${{ parameters.environment }}App
+        displayName: 'Deploy Application'
+        pool:
+          vmImage: 'ubuntu-latest'
+        environment: ${{ parameters.environment }}
+        dependsOn: Deploy${{ parameters.environment }}Infra
+        condition: succeeded()
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: app-deploy.yml
+                  parameters:
+                    environment: ${{ parameters.environment }}
+                    appServiceName: ${{ parameters.appServiceName }}
+                    includeSmokTest: ${{ parameters.includeSmokTest }}

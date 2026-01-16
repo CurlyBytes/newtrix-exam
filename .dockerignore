@@ -1,0 +1,12 @@
+.git
+.gitignore
+.github
+.vs
+.vscode
+bin
+obj
+*.user
+*.suo
+README.md
+docs
+tests

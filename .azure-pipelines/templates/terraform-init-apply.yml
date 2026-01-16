@@ -1,0 +1,55 @@
+# Azure Pipelines Template: Terraform Init and Apply
+# Reusable template for deploying infrastructure with Terraform
+# Usage:
+#   - template: templates/terraform-init-apply.yml
+#     parameters:
+#       environment: 'dev'
+#       artifactName: 'tfplan-dev'
+#       environmentVariableSuffix: 'dev'
+
+parameters:
+  - name: environment
+    type: string
+    values:
+      - dev
+      - stg
+      - prod
+  - name: artifactName
+    type: string
+  - name: environmentVariableSuffix
+    type: string
+
+steps:
+  - task: DownloadPipelineArtifact@2
+    displayName: 'Download Terraform Plan (${{ parameters.environment }})'
+    inputs:
+      source: 'specific'
+      project: '$(System.TeamProject)'
+      pipeline: $(BuildPipeline.PipelineID)
+      runVersion: 'latest'
+      artifact: '${{ parameters.artifactName }}'
+      path: '$(System.DefaultWorkingDirectory)/tfplans'
+
+  - task: TerraformInstaller@1
+    displayName: 'Install Terraform'
+    inputs:
+      terraformVersion: $(TF_VERSION)
+
+  - task: TerraformTaskV4@4
+    displayName: 'Terraform Init (${{ parameters.environment }})'
+    inputs:
+      command: 'init'
+      workingDirectory: '$(TF_ROOT)'
+      backendServiceArm: '$(azureSubscription)'
+      backendAzureRmResourceGroupName: '$(TF_BACKEND_RG)'
+      backendAzureRmStorageAccountName: '$(TF_BACKEND_STORAGE)'
+      backendAzureRmContainerName: '$(TF_BACKEND_CONTAINER)'
+      backendAzureRmKey: '$(TF_BACKEND_KEY)'
+
+  - task: TerraformTaskV4@4
+    displayName: 'Terraform Apply (${{ parameters.environment }})'
+    inputs:
+      command: 'apply'
+      workingDirectory: '$(TF_ROOT)'
+      environmentServiceNameAzureRM: '$(azureSubscription)'
+      commandOptions: '-var="environment=${{ parameters.environment }}" tfplan.${{ parameters.environmentVariableSuffix }}'

@@ -1,0 +1,149 @@
+# Netwrix.DevOps.Test Infrastructure Configuration
+# Central YAML configuration for all environments with for_each support
+
+# SQL Database SKU Tiers (reusable across environments)
+sql_sku_tiers:
+  s1:
+    sku_name: S1
+    max_size_gb: 2
+    description: "Small - Development"
+  
+  s2:
+    sku_name: S2
+    max_size_gb: 10
+    description: "Standard - Staging"
+  
+  p1v1:
+    sku_name: P1v1
+    max_size_gb: 100
+    description: "Premium - Production"
+
+# App Service SKU Tiers (reusable across environments)
+app_service_sku_tiers:
+  b1:
+    sku_name: B1
+    tier: Basic
+    description: "Basic - Development"
+  
+  b2:
+    sku_name: B2
+    tier: Basic
+    description: "Standard - Staging"
+  
+  p1v2:
+    sku_name: P1v2
+    tier: PremiumV2
+    description: "Premium V2 - Production"
+
+# Key Vault SKU Tiers
+key_vault_sku_tiers:
+  standard:
+    sku_name: standard
+    description: "Standard - Dev/Stg"
+  
+  premium:
+    sku_name: premium
+    description: "Premium - Production"
+
+# Environment-specific configurations (keyed by environment name for for_each)
+# 
+# This section defines all environments using environment names (dev, stg, prd) as keys.
+# Each environment specifies:
+#   - name: Unique environment identifier (dev, stg, prd) - matches the key
+#   - location: Azure region
+#   - resource_group_name: Base resource group name
+#   - app_service_sku: SKU tier key (references app_service_sku_tiers)
+#   - sql_sku: Database SKU tier key (references sql_sku_tiers)
+#   - key_vault_sku: Key Vault SKU tier key (references key_vault_sku_tiers)
+#   - app_config_environment: ASPNETCORE_ENVIRONMENT value
+#   - enable_rbac_authorization: Enable RBAC for Key Vault
+#   - tags: Environment-specific tags
+#
+# Usage in Terraform (for_each pattern):
+#   locals {
+#     environments = local.context_config.environments
+#   }
+#
+#   resource "azurerm_resource_group" "all_envs" {
+#     for_each = local.environments
+#     name     = "${each.value.resource_group_name}-${each.key}"
+#     location = each.value.location
+#     tags     = merge(local.common_tags, each.value.tags)
+#   }
+#
+#   # Access specific environment
+#   locals {
+#     dev_config = local.environments["dev"]
+#     stg_config = local.environments["stg"]
+#     prd_config = local.environments["prd"]
+#   }
+#
+environments:
+  dev:
+    name: dev
+    location: eastus
+    resource_group_name: rg-netwrix-devops-test
+    app_service_sku: b1
+    sql_sku: s1
+    key_vault_sku: standard
+    app_config_environment: Development
+    enable_rbac_authorization: false
+    tags:
+      environment: dev
+      tier: development
+  
+  stg:
+    name: stg
+    location: eastus
+    resource_group_name: rg-netwrix-devops-test-stg
+    app_service_sku: b2
+    sql_sku: s2
+    key_vault_sku: standard
+    app_config_environment: Production
+    enable_rbac_authorization: true
+    tags:
+      environment: stg
+      tier: staging
+  
+  prd:
+    name: prd
+    location: eastus
+    resource_group_name: rg-netwrix-devops-test-prd
+    app_service_sku: p1v2
+    sql_sku: p1v1
+    key_vault_sku: premium
+    app_config_environment: Production
+    enable_rbac_authorization: true
+    tags:
+      environment: prd
+      tier: production
+
+# Default values (applied to all environments)
+defaults:
+  location: eastus
+  sql_database:
+    auto_pause_delay_in_minutes: 60
+  
+  app_config:
+    aspnetcore_urls: http://+:8080
+  
+  network:
+    vnet_address_space: ["10.0.0.0/16"]
+    subnet_address_prefixes:
+      app_service: "10.0.1.0/24"
+      database: "10.0.2.0/24"
+  
+  tags:
+    project: netwrix-devops-test
+    managed_by: terraform
+    created_date: "2025-01-16"
+
+# Network configuration (shared across all environments)
+network:
+  vnet_address_space: ["10.0.0.0/16"]
+  subnet_address_prefixes:
+    app_service: "10.0.1.0/24"
+    database: "10.0.2.0/24"
+
+# SQL admin password (set via TF_VAR_sql_admin_password environment variable)
+# Do NOT include password in this file

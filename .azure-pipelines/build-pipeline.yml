@@ -1,0 +1,275 @@
+# Azure DevOps CI/CD Pipeline for Netwrix.DevOps.Test
+
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+  paths:
+    include:
+      - src/**
+      - tests/**
+      - infrastructure/terraform/**
+      - .azure-pipelines/**
+
+pr:
+  branches:
+    include:
+      - main
+      - develop
+
+variables:
+  buildConfiguration: 'Release'
+  dotnetVersion: '10.x'
+  vmImageName: 'ubuntu-latest'
+  TF_VERSION: '1.5'
+  TF_ROOT: '$(System.DefaultWorkingDirectory)/infrastructure/terraform'
+
+stages:
+  - stage: Build
+    displayName: 'Build and Test'
+    jobs:
+      - job: BuildJob
+        displayName: 'Build Job'
+        pool:
+          vmImage: $(vmImageName)
+        steps:
+          - task: UseDotNet@2
+            displayName: 'Install .NET SDK'
+            inputs:
+              version: $(dotnetVersion)
+              includePreviewVersions: true
+
+          - task: DotNetCoreCLI@2
+            displayName: 'Restore Dependencies'
+            inputs:
+              command: 'restore'
+              projects: '**/*.csproj'
+
+          - task: DotNetCoreCLI@2
+            displayName: 'Build Solution'
+            inputs:
+              command: 'build'
+              projects: '**/*.csproj'
+              arguments: '--configuration $(buildConfiguration) --no-restore'
+
+          # Use the test template
+          - template: templates/test-template.yml
+            parameters:
+              projectPath: '**/tests/**/*.csproj'
+              buildConfiguration: $(buildConfiguration)
+
+          - task: DotNetCoreCLI@2
+            displayName: 'Publish Application'
+            inputs:
+              command: 'publish'
+              projects: '**/src/**/*.csproj'
+              arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStgDirectory)/app'
+              zipAfterPublish: true
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish Artifacts'
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStgDirectory)'
+              ArtifactName: 'drop'
+              publishLocation: 'Container'
+
+  - stage: Docker
+    displayName: 'Build Docker Image'
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: DockerBuild
+        displayName: 'Build and Push Docker Image'
+        pool:
+          vmImage: $(vmImageName)
+        steps:
+          - task: Docker@2
+            displayName: 'Build Docker Image'
+            inputs:
+              command: 'build'
+              Dockerfile: 'src/Netwrix.DevOps.Test.Api/Dockerfile'
+              tags: |
+                $(Build.BuildId)
+                latest
+
+          # Uncomment when Azure Container Registry is configured
+          # - task: Docker@2
+          #   displayName: 'Push to Container Registry'
+          #   inputs:
+          #     command: 'push'
+          #     containerRegistry: 'YourACRServiceConnection'
+          #     repository: 'netwrix-devops-test-api'
+          #     tags: |
+
+  - stage: TerraformInit
+    displayName: 'Terraform Initialize'
+    dependsOn: []
+    condition: or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.SourceBranch'], 'refs/heads/develop'))
+    jobs:
+      - job: InitTerraform
+        displayName: 'Terraform Init'
+        pool:
+          vmImage: $(vmImageName)
+        steps:
+          - task: TerraformInstaller@1
+            displayName: 'Install Terraform'
+            inputs:
+              terraformVersion: $(TF_VERSION)
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Init'
+            inputs:
+              command: 'init'
+              workingDirectory: '$(TF_ROOT)'
+              backendServiceArm: ''
+              backendAzureRmResourceGroupName: ''
+              backendAzureRmStorageAccountName: ''
+              backendAzureRmContainerName: ''
+              backendAzureRmKey: ''
+
+  - stage: TerraformValidate
+    displayName: 'Terraform Validate'
+    dependsOn: TerraformInit
+    condition: succeeded()
+    jobs:
+      - job: ValidateTerraform
+        displayName: 'Validate Terraform Configuration'
+        pool:
+          vmImage: $(vmImageName)
+        steps:
+          - task: TerraformInstaller@1
+            displayName: 'Install Terraform'
+            inputs:
+              terraformVersion: $(TF_VERSION)
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Validate'
+            inputs:
+              command: 'validate'
+              workingDirectory: '$(TF_ROOT)'
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Format Check'
+            inputs:
+              command: 'custom'
+              customCommand: 'fmt'
+              customArguments: '-check -recursive $(TF_ROOT)'
+              workingDirectory: '$(TF_ROOT)'
+              allowTelemetryCollection: false
+
+  - stage: TerraformPlan_Dev
+    displayName: 'Terraform Plan - Development'
+    dependsOn: TerraformValidate
+    condition: succeeded()
+    variables:
+    - group: 'Terraform-Infrastructure-dev'
+    jobs:
+      - job: PlanDev
+        displayName: 'Terraform Plan (Dev)'
+        pool:
+          vmImage: $(vmImageName)
+        steps:
+          - task: TerraformInstaller@1
+            displayName: 'Install Terraform'
+            inputs:
+              terraformVersion: $(TF_VERSION)
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Init'
+            inputs:
+              command: 'init'
+              workingDirectory: '$(TF_ROOT)'
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Plan'
+            inputs:
+              command: 'plan'
+              workingDirectory: '$(TF_ROOT)'
+              environmentServiceNameAzureRM: 'Azure-DevOps-Service-Connection'
+              commandOptions: '-var="environment=dev" -out=tfplan.dev'
+          
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish Plan Artifact'
+            inputs:
+              pathToPublish: '$(TF_ROOT)/tfplan.dev'
+              artifactName: 'tfplan-dev'
+              publishLocation: 'Container'
+
+  - stage: TerraformPlan_Stg
+    displayName: 'Terraform Plan - Stg'
+    dependsOn: TerraformValidate
+    condition: succeeded()
+    variables:
+    - group: 'Terraform-Infrastructure-stg'
+    jobs:
+      - job: PlanStg
+        displayName: 'Terraform Plan (Stg)'
+        pool:
+          vmImage: $(vmImageName)
+        steps:
+          - task: TerraformInstaller@1
+            displayName: 'Install Terraform'
+            inputs:
+              terraformVersion: $(TF_VERSION)
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Init'
+            inputs:
+              command: 'init'
+              workingDirectory: '$(TF_ROOT)'
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Plan'
+            inputs:
+              command: 'plan'
+              workingDirectory: '$(TF_ROOT)'
+              environmentServiceNameAzureRM: 'Azure-DevOps-Service-Connection'
+              commandOptions: '-var="environment=stg" -out=tfplan.stg'
+          
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish Plan Artifact'
+            inputs:
+              pathToPublish: '$(TF_ROOT)/tfplan.stg'
+              artifactName: 'tfplan-stg'
+              publishLocation: 'Container'
+
+  - stage: TerraformPlan_Prd
+    displayName: 'Terraform Plan - Prduction'
+    dependsOn: TerraformValidate
+    condition: succeeded()
+    variables:
+    - group: 'Terraform-Infrastructure-prd'
+    jobs:
+      - job: PlanPrd
+        displayName: 'Terraform Plan (Prd)'
+        pool:
+          vmImage: $(vmImageName)
+        steps:
+          - task: TerraformInstaller@1
+            displayName: 'Install Terraform'
+            inputs:
+              terraformVersion: $(TF_VERSION)
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Init'
+            inputs:
+              command: 'init'
+              workingDirectory: '$(TF_ROOT)'
+          
+          - task: TerraformTaskV4@4
+            displayName: 'Terraform Plan'
+            inputs:
+              command: 'plan'
+              workingDirectory: '$(TF_ROOT)'
+              environmentServiceNameAzureRM: 'Azure-DevOps-Service-Connection'
+              commandOptions: '-var="environment=prd" -out=tfplan.prd'
+          
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish Plan Artifact'
+            inputs:
+              pathToPublish: '$(TF_ROOT)/tfplan.prd'
+              artifactName: 'tfplan-prd'
+              publishLocation: 'Container'
+          #       $(Build.BuildId)
+          #       latest
